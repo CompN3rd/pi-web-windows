@@ -7,8 +7,16 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -
 $account = 'PiWebCI-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
 $secret = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) + 'aA1!'
 $password = ConvertTo-SecureString $secret -AsPlainText -Force
+# Windows Server defaults to managed-only MSI installs. Exercise the normal Windows
+# desktop policy only on this disposable VM; neither installer changes system policy.
+$policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer'
+$original = Get-ItemPropertyValue $policy DisableMSI -ErrorAction SilentlyContinue
 $user = New-LocalUser -Name $account -Password $password
 try {
+    if ($null -eq $original -and (Get-CimInstance Win32_OperatingSystem).ProductType -ne 1) {
+        if (!(Test-Path $policy)) { New-Item $policy -Force | Out-Null }
+        New-ItemProperty $policy DisableMSI -Value 0 -PropertyType DWord | Out-Null
+    }
     if ($user.SID -notin (Get-LocalGroupMember -SID 'S-1-5-32-545').SID) {
         Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
     }
@@ -26,9 +34,16 @@ try {
     if (!$p.WaitForExit(360000)) { $p.Kill($true); throw 'User lifecycle timed out' }
     $transcript = Join-Path $work.FullName 'user.log'
     if (Test-Path $transcript) { Get-Content $transcript -Tail 100 }
-    if ($p.ExitCode) { throw "User lifecycle failed ($($p.ExitCode))" }
+    if ($p.ExitCode) {
+        Get-ChildItem $work.FullName -Filter '*.log' | Where-Object Name -ne 'user.log' | ForEach-Object {
+            Select-String -Path $_.FullName -Pattern 'DisableMSI|policy prohibits|Return value 3|Error [0-9]+|CustomAction .*returned' -Context 2,1 | Select-Object -Last 12
+        }
+        Get-ChildItem (Join-Path $work.FullName 'user data\windows-manager') -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_ -Tail 10 }
+        throw "User lifecycle failed ($($p.ExitCode))"
+    }
     & (Join-Path $PSScriptRoot 'MachineLifecycle.ps1') -Packages $Packages -Sid $sid -Password $password -Config (Join-Path $work.FullName 'service-fixture.json')
 } finally {
+    if ($null -eq $original) { Remove-ItemProperty $policy DisableMSI -ErrorAction SilentlyContinue }
     Remove-LocalUser -SID $user.SID
     $password.Dispose()
 }

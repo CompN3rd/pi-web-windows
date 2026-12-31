@@ -27,7 +27,9 @@ $task = "PI WEB Windows - $($identity.User.Value)"
 function Msi($action, $version, $expected = 0) {
     $msi = Join-Path $Fixture "$version\PiWebWindows-user.msi"
     $log = Join-Path $logDir "$action-$version-$expected.log"
-    $p = Start-Process msiexec.exe -ArgumentList "/$action `"$msi`" /qn /norestart /l*v `"$log`"" -Wait -PassThru
+    Write-Host "User MSI $action $version"
+    $p = Start-Process msiexec.exe -ArgumentList "/$action `"$msi`" /qn /norestart /l*v `"$log`"" -PassThru
+    if (!$p.WaitForExit(150000)) { throw 'User MSI timed out' }
     if ($p.ExitCode -ne $expected) {
         Select-String -Path $log -Pattern 'Return value 3|Error [0-9]+|CustomAction .*returned' -Context 3,1
         throw "User MSI $action $version exited $($p.ExitCode), expected $expected"
@@ -35,7 +37,7 @@ function Msi($action, $version, $expected = 0) {
 }
 function Manager {
     Write-Host "Manager: $args"
-    & $exe @args
+    & $exe @args 2>&1 | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE) { throw "Manager $args failed ($LASTEXITCODE)" }
 }
 function Daemon {
