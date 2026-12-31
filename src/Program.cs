@@ -45,9 +45,14 @@ Check(launcher != null, launcher ?? "Install @jmfederico/pi-web with node-pty en
 var minimum = new Version(22, 19, 0);
 if (launcher != null)
 {
-    var prefix = Path.GetDirectoryName(launcher)!;
-    Console.WriteLine($"PI WEB npm prefix: {prefix}");
-    var package = Path.Combine(prefix, "node_modules", "@jmfederico", "pi-web");
+    string package;
+    try { package = ResolvePackage(launcher); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException)
+    {
+        Check(false, $"Cannot resolve PI WEB launcher: {ex.Message}");
+        return 1;
+    }
+    Console.WriteLine($"PI WEB package: {package}");
     foreach (var entry in new[] { "sessiond.js", "index.js" })
     {
         var path = Path.Combine(package, "dist", "server", entry);
@@ -56,6 +61,8 @@ if (launcher != null)
     try
     {
         using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(package, "package.json")));
+        if (manifest.RootElement.GetProperty("name").GetString() != "@jmfederico/pi-web")
+            throw new InvalidDataException("Unexpected package name");
         var range = manifest.RootElement.GetProperty("engines").GetProperty("node").GetString();
         if (range == null || !range.StartsWith(">=", StringComparison.Ordinal) || !Version.TryParse(range[2..], out var floor))
             throw new InvalidDataException($"Unsupported Node requirement: {range}");
@@ -92,3 +99,28 @@ if (node != null)
     }
 }
 return failures == 0 ? 0 : 1;
+
+// Read generated npm/pnpm shims as data. Never execute a batch file to discover its target.
+static string ResolvePackage(string launcher)
+{
+    var bin = Path.GetDirectoryName(launcher)!;
+    const string suffix = @"\dist\bin\pi-web-sessiond.sh";
+    var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var token in File.ReadAllText(launcher).Split('"'))
+    {
+        var path = token.Replace('/', '\\');
+        if (!path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
+        var relative = path[..^suffix.Length];
+        if (!relative.StartsWith("%~dp0", StringComparison.OrdinalIgnoreCase) &&
+            !relative.StartsWith("%dp0%", StringComparison.OrdinalIgnoreCase)) continue;
+        relative = relative[5..].TrimStart('\\');
+        if (relative.Contains('%') || relative.Contains(':')) continue;
+        targets.Add(Path.GetFullPath(relative, bin));
+    }
+    return targets.Count switch
+    {
+        0 => Path.Combine(bin, "node_modules", "@jmfederico", "pi-web"),
+        1 => targets.Single(),
+        _ => throw new InvalidDataException("Ambiguous PI WEB launcher targets")
+    };
+}
