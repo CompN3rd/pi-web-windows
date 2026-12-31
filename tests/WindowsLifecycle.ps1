@@ -45,9 +45,13 @@ try {
             Select-String -Path $_.FullName -Pattern 'DisableMSI|policy prohibits|Return value 3|ManagerInstallDir =|CustomAction .*returned|: Activate\.|LocalAppDataFolder =' | Select-Object -Last 12 | ForEach-Object { Write-Host $_.Line }
         }
         Get-ChildItem (Join-Path $work.FullName 'user data\windows-manager') -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_ -Tail 10 }
-        throw "User lifecycle failed ($($p.ExitCode))"
+        Get-ChildItem $work.FullName -Filter 'x-*.log' | ForEach-Object {
+            Select-String -Path $_.FullName -Pattern 'pi-web-windows.exe|Cleanup|FileRemove|RemoveFiles|in use|disallowing|Component: Manager' | ForEach-Object { Write-Host $_.Line }
+        }
+        if (!(Test-Path (Join-Path $work.FullName 'service-fixture.json'))) { throw "User lifecycle failed ($($p.ExitCode))" }
     }
     & (Join-Path $PSScriptRoot 'MachineLifecycle.ps1') -Packages $Packages -Sid $sid -Password $password -Config (Join-Path $work.FullName 'service-fixture.json')
+    if ($p.ExitCode) { throw "User lifecycle failed ($($p.ExitCode))" }
 } finally {
     if ($null -eq $original) { Remove-ItemProperty $policy DisableMSI -ErrorAction SilentlyContinue }
     Remove-LocalUser -SID $user.SID

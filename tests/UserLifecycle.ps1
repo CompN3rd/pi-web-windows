@@ -91,6 +91,7 @@ try {
     Manager status
     Copy-Item $config (Join-Path $logDir 'service-fixture.json')
     Msi x v2
+    foreach ($path in $exe, $config, $env:PI_WEB_DATA_DIR) { Write-Host "After removal: $path present=$(Test-Path $path)" }
     if ((Test-Path $exe) -or (Test-Path $config) -or !(Test-Path $env:PI_WEB_DATA_DIR)) { throw 'User removal failed or deleted PI WEB data' }
     if (@($registration.GetFolder('\').GetTasks(1) | Where-Object Name -eq $task).Count) { throw 'Orphan sign-in task' }
     Msi i v1
