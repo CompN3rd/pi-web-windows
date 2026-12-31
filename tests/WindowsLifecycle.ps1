@@ -34,7 +34,9 @@ try {
     $transcript = Join-Path $work.FullName 'user.log'
     $deadline = [DateTime]::UtcNow.AddMinutes(6)
     while (!$p.WaitForExit(15000)) {
-        if (Test-Path $transcript) { Get-Content $transcript -Tail 4 }
+        if (Test-Path $transcript) { Get-Content $transcript -Tail 5 }
+        Get-Process -Name 'pi-web-windows','node','msiexec' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "$($_.Name) pid=$($_.Id) session=$($_.SessionId)" }
+        Get-ChildItem (Join-Path $work.FullName 'user data\windows-manager') -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_ -Tail 2 }
         if ([DateTime]::UtcNow -gt $deadline) { $p.Kill($true); throw 'User lifecycle timed out' }
     }
     if (Test-Path $transcript) { Get-Content $transcript -Tail 100 }

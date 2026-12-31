@@ -54,18 +54,40 @@ internal static class UserMode
         File.Delete(StopFile);
         File.Delete(WebFile);
         File.Delete(ErrorFile);
-        using var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "user-host")
-        {
-            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Root,
-            // Never retain an installer's or PowerShell pipeline's standard handles.
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
-        }) ?? throw new InvalidOperationException("Could not start PI WEB supervisor.");
-        process.StandardInput.Close();
-        process.StandardOutput.Close();
-        process.StandardError.Close();
+        using var process = StartDetached();
         try { await WaitReady(config, process); }
         catch { await Stop(); throw; }
     }
+
+    // Redirecting just stdin/out/err can still leave inherited copies of the invoking
+    // PowerShell pipeline open. Disable *all* handle inheritance for the long-lived host.
+    static Process StartDetached()
+    {
+        var exe = Environment.ProcessPath!;
+        var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };
+        if (!CreateProcess(exe, new System.Text.StringBuilder($"\"{exe}\" user-host"), 0, 0, false,
+            0x08000000 /* CREATE_NO_WINDOW */, 0, Root, ref startup, out var info))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try { return Process.GetProcessById(info.ProcessId); }
+        finally { CloseHandle(info.Thread); CloseHandle(info.Process); }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct StartupInfo
+    {
+        public int Size;
+        public nint Reserved, Desktop, Title;
+        public int X, Y, Width, Height, Columns, Rows, Attributes, Flags;
+        public short Show, ReservedSize;
+        public nint ReservedData, Input, Output, Error;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessInfo { public nint Process, Thread; public int ProcessId, ThreadId; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateProcess(string app, System.Text.StringBuilder command, nint processAttributes, nint threadAttributes,
+        bool inheritHandles, int flags, nint environment, string directory, ref StartupInfo startup, out ProcessInfo info);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(nint handle);
 
     static async Task Stop()
     {
@@ -96,8 +118,11 @@ internal static class UserMode
         config.Save(ConfigPath);
         try
         {
+            Console.WriteLine("Registering PI WEB for sign-in...");
             UserTask.Register();
+            Console.WriteLine("Starting PI WEB...");
             await Start(config);
+            Console.WriteLine($"PI WEB ready on port {config.Port}.");
         }
         catch
         {
