@@ -75,11 +75,26 @@ try
             throw new InvalidOperationException("Run activate in the intended desktop session.");
         if (Services.Installed) throw new InvalidOperationException("PI WEB services detected. Remove the machine installation before activating user mode.");
     }
+    if (args is ["activate", "--installer"])
+    {
+        // MSI custom actions can inherit a stale service environment. Read only
+        // persistent selectors for the actual interactive user's activation.
+        var userPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User);
+        if (!string.IsNullOrEmpty(userPath)) Environment.SetEnvironmentVariable("PATH", userPath + ";" + Environment.GetEnvironmentVariable("PATH"));
+        foreach (var key in Environment.GetEnvironmentVariables(EnvironmentVariableTarget.User).Keys.Cast<string>())
+            if (key.StartsWith("PI_WEB_", StringComparison.OrdinalIgnoreCase) || key is "PI_CODING_AGENT_DIR" or "PI_OFFLINE")
+                Environment.SetEnvironmentVariable(key, Environment.GetEnvironmentVariable(key, EnvironmentVariableTarget.User));
+    }
     return await UserMode.Dispatch(args);
 }
 catch (Exception ex)
 {
     Console.Error.WriteLine(ex.Message);
     // Missing prerequisites are not a failed manager installation. Activation is retryable.
-    return args is ["activate", "--installer"] ? 0 : 1;
+    if (args is ["activate", "--installer"])
+    {
+        UserMode.RecordPending(ex.Message);
+        return 0;
+    }
+    return 1;
 }

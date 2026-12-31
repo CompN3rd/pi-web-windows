@@ -9,6 +9,13 @@ internal static class UserMode
     static readonly string WebFile = Path.Combine(Root, "restart-web");
     static readonly string ErrorFile = Path.Combine(Root, "host-error.txt");
     internal static bool Configured => File.Exists(ConfigPath);
+    static readonly string Pending = Path.Combine(Root, "activation.txt");
+
+    internal static void RecordPending(string reason)
+    {
+        Directory.CreateDirectory(Root);
+        File.WriteAllText(Pending, reason.Split('\n')[0]);
+    }
 
     internal static RuntimeConfig Config()
     {
@@ -122,6 +129,7 @@ internal static class UserMode
             UserTask.Register();
             Console.WriteLine("Starting PI WEB...");
             await Start(config);
+            File.Delete(Pending);
             Console.WriteLine($"PI WEB ready on port {config.Port}.");
         }
         catch
@@ -142,7 +150,12 @@ internal static class UserMode
         if (args is ["status"])
         {
             Console.WriteLine($"Manager installed; user {Environment.UserName}; sign-in task: {UserTask.Exists()}");
-            if (!Configured) { Console.WriteLine("Not configured. Run doctor, then activate."); return 1; }
+            if (!Configured)
+            {
+                if (File.Exists(Pending)) Console.WriteLine(File.ReadAllText(Pending));
+                Console.WriteLine("Not configured. Run doctor, then activate.");
+                return 1;
+            }
             var config = Config();
             Console.WriteLine($"Node: {config.Node}\nPort: {config.Port}\nLogs: {config.DataDir}\\windows-manager");
             foreach (var name in new[] { "sessiond", "server" })
@@ -171,6 +184,7 @@ internal static class UserMode
                 _ = UserTask.Exists(); // Verify ownership before stopping anything.
                 await Stop();
                 UserTask.Remove();
+                File.Delete(Pending);
                 File.Delete(ConfigPath);
                 break;
             case ["check-upgrade"]:

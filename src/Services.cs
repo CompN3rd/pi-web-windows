@@ -14,6 +14,15 @@ internal static class Services
     };
     static string Command(string component) => $"\"{Exe}\" service-host {component}";
 
+    // A desktop or sibling service token may not open the SCM-created process for
+    // querying start times. Ask SCM for the PID of the verified service definition.
+    internal static bool IsRunningHost(string component, string sid, int pid)
+    {
+        using var manager = Manager(false);
+        using var service = new Service(manager, component, QueryConfig | QueryStatus);
+        return service.Owner?.Value == sid && service.HasProcess(pid);
+    }
+
     public static bool Installed
     {
         get
@@ -286,6 +295,10 @@ internal static class Services
             if (!QueryServiceStatus(service!, out var status)) throw Error($"Querying {name}");
             return status;
         }
+
+        internal bool HasProcess(int pid) => service != null &&
+            QueryServiceStatusEx(service, 0, out var status, Marshal.SizeOf<ProcessStatus>(), out _) &&
+            status.Service.State == Running && status.ProcessId == pid;
 
         internal bool PrintStatus(RuntimeConfig config)
         {

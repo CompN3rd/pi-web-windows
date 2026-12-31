@@ -127,6 +127,12 @@ internal static class RuntimeHost
             catch (IOException ex) when ((ex.HResult & 0xffff) == 32) { }
             var owner = JsonSerializer.Deserialize<Owner>(lease);
             if (owner == null || owner.Sid != config.Sid || !string.Equals(owner.Manager, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) return null;
+            if (owner.Host != Environment.ProcessId && string.Equals(owner.Manager, ServiceSecurity.Exe, StringComparison.OrdinalIgnoreCase))
+            {
+                // SCM creates each service under a different logon token. Its process
+                // ACL can deny even the same user's other service PROCESS_QUERY_*.
+                return Services.IsRunningHost(component, owner.Sid, owner.Host) && IsNodeChild(owner, config.Node) ? owner : null;
+            }
             using var host = Process.GetProcessById(owner.Host);
             using var child = Process.GetProcessById(owner.Pid);
             return Started(host) == owner.HostStarted && Started(child) == owner.ChildStarted &&
@@ -138,6 +144,34 @@ internal static class RuntimeHost
             return null;
         }
     }
+
+    static bool IsNodeChild(Owner owner, string node)
+    {
+        using var snapshot = CreateToolhelp32Snapshot(2, 0); // TH32CS_SNAPPROCESS
+        var entry = new ProcessEntry { Size = Marshal.SizeOf<ProcessEntry>() };
+        if (snapshot.IsInvalid || !Process32First(snapshot, ref entry)) return false;
+        do
+        {
+            if (entry.Pid == owner.Pid)
+                return entry.Parent == owner.Host && string.Equals(entry.Name, Path.GetFileName(node), StringComparison.OrdinalIgnoreCase);
+        } while (Process32Next(snapshot, ref entry));
+        return false;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct ProcessEntry
+    {
+        public int Size, Usage, Pid;
+        public nint Heap;
+        public int Module, Threads, Parent, Priority, Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string? Name;
+    }
+    [DllImport("kernel32.dll")]
+    static extern SafeFileHandle CreateToolhelp32Snapshot(int flags, int pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern bool Process32First(SafeFileHandle snapshot, ref ProcessEntry entry);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern bool Process32Next(SafeFileHandle snapshot, ref ProcessEntry entry);
 
     static int? StateOwner(RuntimeConfig config)
     {

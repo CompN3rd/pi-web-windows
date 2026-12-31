@@ -25,6 +25,13 @@ internal static class ServiceNative
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct ProcessStatus
+    {
+        internal Status Service;
+        internal int ProcessId, Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct Definition
     {
         internal uint Type, StartType, ErrorControl;
@@ -78,6 +85,8 @@ internal static class ServiceNative
     internal static extern bool SetServiceObjectSecurity(Handle service, uint information, byte[] descriptor);
     [DllImport(Advapi, SetLastError = true)]
     internal static extern bool QueryServiceStatus(Handle service, out Status status);
+    [DllImport(Advapi, SetLastError = true)]
+    internal static extern bool QueryServiceStatusEx(Handle service, int level, out ProcessStatus status, int size, out int required);
     [DllImport(Advapi, CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern bool StartService(Handle service, uint count, IntPtr arguments);
     [DllImport(Advapi, SetLastError = true)]

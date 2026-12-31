@@ -94,6 +94,11 @@ try {
     foreach ($path in $exe, $config, $env:PI_WEB_DATA_DIR) { Write-Host "After removal: $path present=$(Test-Path $path)" }
     if ((Test-Path $exe) -or (Test-Path $config) -or !(Test-Path $env:PI_WEB_DATA_DIR)) { throw 'User removal failed or deleted PI WEB data' }
     if (@($registration.GetFolder('\').GetTasks(1) | Where-Object Name -eq $task).Count) { throw 'Orphan sign-in task' }
+    # MSI activation runs with the profile's persistent environment, not this shell's temporary PATH.
+    foreach ($key in 'PI_WEB_PORT','PI_WEB_HOST','PI_WEB_CONFIG','PI_WEB_DATA_DIR','PI_CODING_AGENT_DIR','PI_WEB_OFFLINE','PI_OFFLINE','PI_WEB_SKIP_VERSION_CHECK') {
+        [Environment]::SetEnvironmentVariable($key, [Environment]::GetEnvironmentVariable($key), 'User')
+    }
+    [Environment]::SetEnvironmentVariable('PATH', "$Fixture\npm prefix;$(Split-Path (Get-Command node.exe | Select-Object -First 1).Source)", 'User')
     Msi i v1
     Manager status
     Msi x v1
