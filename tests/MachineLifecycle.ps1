@@ -52,7 +52,10 @@ MachineMsi i v1
 Assert-Removed
 if ((Register (ConvertTo-SecureString ([guid]::NewGuid().ToString()) -AsPlainText -Force)) -eq 0) { throw 'Wrong password accepted' }
 Assert-Removed
-if ((Register $Password) -ne 0) { throw 'Service configuration failed' }
+if ((Register $Password) -ne 0) {
+    Get-ChildItem (Join-Path (Split-Path $Config) 'user data\windows-manager') -Filter '*.log' | ForEach-Object { Get-Content $_ -Tail 8 }
+    throw 'Service configuration failed'
+}
 Check-Identity
 MachineMsi i v2 1603
 Check-Identity

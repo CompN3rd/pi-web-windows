@@ -71,8 +71,11 @@
       <ComponentRef Id="Manager" />
     </Feature>
 
-    <!-- Only the departing MSI knows that its installed EXE is still present. On a major
-         upgrade its failure aborts RemoveExistingProducts and rolls back the transaction. -->
+    <!-- Refuse a running upgrade before starting removal of the old product. Failing
+         only inside nested removal can leave a stale component client after rollback.
+         Check the old host again at removal to close the race with a concurrent start. -->
+    <CustomAction Id="PreflightUpgrade" FileRef="ManagerExe" ExeCommand="check-upgrade"
+                  Execute="immediate" Impersonate="yes" Return="check" />
     <CustomAction Id="CheckUpgrade" FileRef="ManagerExe" ExeCommand="check-upgrade"
                   Execute="deferred" Impersonate="$(var.Impersonate)" Return="check" />
     <CustomAction Id="Cleanup" FileRef="ManagerExe" ExeCommand="uninstall --installer"
@@ -82,6 +85,8 @@
                     Execute="immediate" Impersonate="yes" Return="ignore" />
     <?endif?>
     <InstallExecuteSequence>
+      <Custom Action="PreflightUpgrade" Before="InstallInitialize"
+              Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND NOT REMOVE" />
       <Custom Action="CheckUpgrade" Before="Cleanup"
               Condition="Installed AND UPGRADINGPRODUCTCODE AND REMOVE~=&quot;ALL&quot;" />
       <Custom Action="Cleanup" Before="RemoveRegistryValues"

@@ -37,13 +37,21 @@ internal static class ServiceHost
             using var stop = new CancellationTokenSource();
             Task<int>? child = null;
             bool ready = false;
+            RuntimeConfig? config = null;
+            void Log(string message)
+            {
+                if (config == null) return;
+                try { File.AppendAllText(Path.Combine(config.LogDir, component + ".log"), $"{DateTimeOffset.UtcNow:O} SCM: {message}\n"); }
+                catch (Exception) { /* No exceptions across native callbacks. */ }
+            }
             try
             {
                 Report(Starting);
                 using var identity = WindowsIdentity.GetCurrent();
                 var sid = StandardUser(identity);
-                var config = RuntimeConfig.Load(ConfigPath);
-                if (config.Sid != sid.Value) throw new InvalidOperationException("Service identity changed.");
+                var settings = RuntimeConfig.Load(ConfigPath);
+                if (settings.Sid != sid.Value) throw new InvalidOperationException("Service identity changed.");
+                config = settings;
                 child = RuntimeHost.RunComponent(config, component, stop.Token);
                 var timer = Stopwatch.StartNew();
                 while (!child.IsCompleted && timer.Elapsed < TimeSpan.FromSeconds(75))
@@ -62,7 +70,8 @@ internal static class ServiceHost
                     Thread.Sleep(400);
                 }
             }
-            catch (Exception) { result = 1067; } // Never unwind through the native callback.
+            catch (Exception ex) { Log(ex.Message); result = 1067; } // Never unwind through the native callback.
+            if (child?.Exception is { } failure) Log(failure.GetBaseException().Message);
             if (child != null && !child.IsCompleted)
             {
                 if (ready) checkpoint = 0;

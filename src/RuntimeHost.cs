@@ -29,7 +29,10 @@ internal static class RuntimeHost
         else
         {
             CheckPort(config, null);
-            if (!await Healthy(config, "sessiond")) throw new InvalidOperationException("Start the managed session daemon and wait for its pipe before starting server.");
+            if (!await Healthy(config, "sessiond"))
+                throw new InvalidOperationException(ReadOwner(config, "sessiond") == null
+                    ? "Cannot verify sessiond host and child ownership. Check service account and process permissions."
+                    : "Managed sessiond is not responding on its pipe. Start the daemon and wait for readiness.");
         }
         if (stop.IsCancellationRequested) return 0;
 
