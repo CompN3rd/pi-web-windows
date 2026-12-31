@@ -98,10 +98,21 @@ function Test-Launch($mode) {
 
 try {
     Install-Preview
-    & $node (Join-Path $PSScriptRoot 'terminal.cjs') $package (Join-Path $gitBin 'bash.exe')
-    if ($LASTEXITCODE) { throw 'Native terminal probe failed' }
-    Test-Launch foreground
     Test-Launch direct
+    Test-Launch foreground
+    Write-Host 'Checking Git Bash input/output through the installed node-pty binding'
+    $start = [Diagnostics.ProcessStartInfo]::new($node)
+    $start.ArgumentList.Add((Join-Path $PSScriptRoot 'terminal.cjs'))
+    $start.ArgumentList.Add($package)
+    $start.ArgumentList.Add((Join-Path $gitBin 'bash.exe'))
+    $probe = [Diagnostics.Process]::Start($start)
+    try {
+        if (!$probe.WaitForExit(30000)) {
+            $probe.Kill($true)
+            throw 'Native terminal probe timed out'
+        }
+        if ($probe.ExitCode) { throw 'Native terminal probe failed' }
+    } finally { $probe.Dispose() }
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
 }
