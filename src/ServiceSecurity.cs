@@ -28,16 +28,26 @@ internal static class ServiceSecurity
 
     internal static void VerifyMachineHost()
     {
-        if (!Path.IsPathFullyQualified(Exe) || !string.Equals(Environment.ProcessPath, Exe, StringComparison.OrdinalIgnoreCase))
+        if (!LocalPath(Exe) || !string.Equals(Environment.ProcessPath, Exe, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Install the machine MSI under Program Files first.");
         var file = new FileInfo(Exe);
-        VerifyProtected(file.Directory!.Parent!, null);
-        VerifyProtected(file.Directory, null);
+        var directory = file.Directory!;
+        VerifyProtected(directory.Parent!, null);
+        VerifyProtected(directory, null);
         VerifyProtected(file, null);
     }
 
+    static bool LocalPath(string path) => Path.IsPathFullyQualified(path) && path[1] == ':' && new DriveInfo(path[..3]).DriveType == DriveType.Fixed;
+
     static void VerifyProtected(FileSystemInfo item, SecurityIdentifier? reader)
     {
+        // ProgramData permits creating directories. Pin the leaf itself against replacement while
+        // checking its owner/DACL, even if a different user won the initial directory-creation race.
+        using var pin = reader != null && item is DirectoryInfo
+            ? CreateFile(item.FullName, 0x80, FileShare.Read, IntPtr.Zero, FileMode.Open, 0x02200000, IntPtr.Zero) // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+            : null;
+        if (pin?.IsInvalid == true) throw Error("Securing the ProgramData directory");
+        item.Refresh();
         if ((item.Attributes & FileAttributes.ReparsePoint) != 0)
             throw new InvalidOperationException($"Refusing a redirected machine path: {item.FullName}");
         FileSystemSecurity acl = item is DirectoryInfo dir ? dir.GetAccessControl() : ((FileInfo)item).GetAccessControl();
@@ -58,7 +68,7 @@ internal static class ServiceSecurity
     internal static void PrepareSettings(SecurityIdentifier sid)
     {
         var root = new DirectoryInfo(Root);
-        if (!Path.IsPathFullyQualified(Root) || (root.Parent!.Attributes & FileAttributes.ReparsePoint) != 0)
+        if (!LocalPath(Root) || (root.Parent!.Attributes & FileAttributes.ReparsePoint) != 0)
             throw new InvalidOperationException("A local, non-redirected ProgramData directory is required.");
         if (!root.Exists)
         {
@@ -102,7 +112,7 @@ internal static class ServiceSecurity
     internal static void GrantControl(Handle service, SecurityIdentifier sid)
     {
         // Authenticated users can detect the installation. Only the owner may start/stop, never reconfigure.
-        var dacl = new RawSecurityDescriptor($"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;CCLC;;;AU)(A;;CCLCRPWPLO;;;{sid})");
+        var dacl = new RawSecurityDescriptor($"D:(A;;0xf01ff;;;SY)(A;;0xf01ff;;;BA)(A;;CCLC;;;AU)(A;;CCLCRPWPLO;;;{sid})");
         var buffer = new byte[dacl.BinaryLength];
         dacl.GetBinaryForm(buffer, 0);
         if (!SetServiceObjectSecurity(service, 4, buffer)) throw Error("Protecting service controls");
@@ -156,7 +166,7 @@ internal static class ServiceSecurity
     {
         var bytes = new byte[sid.BinaryLength];
         sid.GetBinaryForm(bytes, 0);
-        var attributes = new ObjectAttributes();
+        var attributes = new ObjectAttributes { Length = (uint)Marshal.SizeOf<ObjectAttributes>() };
         Check(LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x810, out var policy)); // LOOKUP_NAMES | CREATE_ACCOUNT
         const string name = "SeServiceLogonRight";
         try
@@ -198,6 +208,8 @@ internal static class ServiceSecurity
     const string Advapi = "advapi32.dll";
     [DllImport(Advapi, SetLastError = true)]
     static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, out int value, int size, out int required);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
     [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int id);
     [DllImport("kernel32.dll")] static extern uint GetFileType(IntPtr handle);
     [DllImport(Advapi, CharSet = CharSet.Unicode, SetLastError = true)]

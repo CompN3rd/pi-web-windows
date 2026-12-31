@@ -30,11 +30,20 @@ try
     if (args is ["doctor"])
     {
         Console.WriteLine($"Checking prerequisites as {identity.Name} ({(machine ? "machine" : "user")} scope)");
-        RuntimeConfig? existing = !machine && UserMode.Configured ? UserMode.Config() : null;
+        RuntimeConfig? existing = machine
+            ? (Services.Installed ? RuntimeConfig.Load(ServiceSecurity.ConfigPath) : null)
+            : (UserMode.Configured ? UserMode.Config() : null);
         var config = RuntimeConfig.Discover(existing);
         Console.WriteLine($"Node: {config.Node}\nData: {config.DataDir}\nPort: {config.Port}");
-        if (existing != null && !string.Equals(existing.Node, config.Node, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Node path changed. Stop PI WEB explicitly and run repair.");
+        if (existing != null)
+        {
+            existing.CheckPaths();
+            if (!string.Equals(existing.Node, config.Node, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(existing.Package, config.Package, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(existing.PiPackage, config.PiPackage, StringComparison.OrdinalIgnoreCase) ||
+                existing.NodeVersion != config.NodeVersion)
+                throw new InvalidOperationException("Runtime changed. Stop PI WEB explicitly and run repair.");
+        }
         if (!machine && existing != null && !UserTask.Exists())
             throw new InvalidOperationException("Sign-in task missing. Run repair.");
         Console.WriteLine("Prerequisite checks passed.");

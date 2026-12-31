@@ -1,11 +1,12 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $Source, [switch] $KeepFixture)
+param([Parameter(Mandatory)][string] $Source, [switch] $KeepFixture, [switch] $Cached)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Run only on Windows in GitHub Actions.' }
 $Source = (Resolve-Path -LiteralPath $Source).Path
 # Node resolves each ancestor of its entrypoint. A second account cannot traverse the runner's private profile.
-$root = (New-Item -ItemType Directory -Path (Join-Path $env:SystemDrive "PI WEB baseline $([guid]::NewGuid())")).FullName
+$root = if ($KeepFixture) { 'C:\PI WEB fixture' } else { Join-Path $env:SystemDrive "PI WEB baseline $([guid]::NewGuid())" }
+if (!$Cached) { New-Item -ItemType Directory -Path $root | Out-Null }
 $prefix = Join-Path $root 'npm prefix'
 $package = Join-Path $prefix 'node_modules\@jmfederico\pi-web'
 $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
@@ -98,7 +99,7 @@ function Test-Launch($mode) {
 }
 
 try {
-    Install-Preview
+    if (!$Cached) { Install-Preview }
     Test-Launch direct
     Test-Launch foreground
     Write-Host 'Checking Git Bash input/output through the installed node-pty binding'
@@ -115,6 +116,5 @@ try {
         if ($probe.ExitCode) { throw 'Native terminal probe failed' }
     } finally { $probe.Dispose() }
 } finally {
-    if ($KeepFixture) { "PIWEB_FIXTURE=$root" >> $env:GITHUB_ENV }
-    else { Remove-Item -LiteralPath $root -Recurse -Force }
+    if (!$KeepFixture) { Remove-Item -LiteralPath $root -Recurse -Force }
 }

@@ -29,7 +29,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-test-packages
-          path: packages/*/*.msi
+          path: packages/*/*
           retention-days: 2
           compression-level: 0
   runtime:
@@ -52,19 +52,33 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: upstream/package-lock.json
+      - name: Restore isolated npm preview for this upstream revision
+        id: preview
+        uses: actions/cache/restore@v4
+        with:
+          path: 'C:\PI WEB fixture\npm prefix'
+          key: windows-preview-v1-${{ hashFiles('upstream/package-lock.json', 'upstream/src/**', 'upstream/scripts/**') }}
       - name: Install locked upstream dependencies
+        if: steps.preview.outputs.cache-hit != 'true'
         working-directory: upstream
         run: npm ci
       - name: Build preview package
+        if: steps.preview.outputs.cache-hit != 'true'
         working-directory: upstream
         run: npm run build
       - name: Install preview and test both launch paths
         timeout-minutes: 10
-        run: ./tests/WindowsRuntime.ps1 -Source ./upstream -KeepFixture
+        run: ./tests/WindowsRuntime.ps1 -Source ./upstream -KeepFixture -Cached:('${{ steps.preview.outputs.cache-hit }}' -eq 'true')
+      - name: Cache the verified preview before exercising the installer
+        if: steps.preview.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: 'C:\PI WEB fixture\npm prefix'
+          key: ${{ steps.preview.outputs.cache-primary-key }}
       - uses: actions/download-artifact@v4
         with:
           name: unsigned-test-packages
           path: packages
       - name: Exercise Windows lifecycle under a disposable account
         timeout-minutes: 10
-        run: ./tests/WindowsLifecycle.ps1 -Fixture $env:PIWEB_FIXTURE -Packages "$pwd/packages"
+        run: ./tests/WindowsLifecycle.ps1 -Fixture 'C:\PI WEB fixture' -Packages "$pwd/packages"

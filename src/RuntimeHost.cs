@@ -88,6 +88,7 @@ internal static class RuntimeHost
             // Descendants may inherit stdio. Never let a held pipe delay SCM stop indefinitely.
             try { await Task.WhenAll(exit, output).WaitAsync(TimeSpan.FromSeconds(2)); }
             catch (TimeoutException) { log.Event("Timed out waiting for exit or log drain"); }
+            catch (IOException ex) { log.Event($"Child output stream closed: {ex.Message}"); }
         }
         var code = child.HasExited ? child.ExitCode : 1;
         log.Event($"{component} exited with code {code}");
@@ -116,12 +117,18 @@ internal static class RuntimeHost
     {
         try
         {
-            using var lease = File.Open(LeasePath(config, component), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var path = LeasePath(config, component);
+            using var lease = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            // A stale/copied JSON file is not a lease: the host must still hold the writer.
+            try { using var unlocked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); return null; }
+            catch (IOException ex) when ((ex.HResult & 0xffff) == 32) { }
             var owner = JsonSerializer.Deserialize<Owner>(lease);
             if (owner == null || owner.Sid != config.Sid || !string.Equals(owner.Manager, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) return null;
             using var host = Process.GetProcessById(owner.Host);
             using var child = Process.GetProcessById(owner.Pid);
-            return Started(host) == owner.HostStarted && Started(child) == owner.ChildStarted ? owner : null;
+            return Started(host) == owner.HostStarted && Started(child) == owner.ChildStarted &&
+                string.Equals(host.ProcessName, Path.GetFileNameWithoutExtension(owner.Manager), StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(child.ProcessName, Path.GetFileNameWithoutExtension(config.Node), StringComparison.OrdinalIgnoreCase) ? owner : null;
         }
         catch (Exception ex) when (ex is IOException or JsonException or ArgumentException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
         {
@@ -150,10 +157,14 @@ internal static class RuntimeHost
 
     internal static void CheckConflicts(RuntimeConfig config, RuntimeConfig? running)
     {
-        var sameState = running != null && running.Sid == config.Sid && string.Equals(running.DataDir, config.DataDir, StringComparison.OrdinalIgnoreCase);
-        if (!sameState || !string.Equals(running!.Pipe, config.Pipe, StringComparison.OrdinalIgnoreCase) || !Healthy(running, "sessiond").GetAwaiter().GetResult())
+        if (running?.Sid != config.Sid || !string.Equals(running?.DataDir, config.DataDir, StringComparison.OrdinalIgnoreCase)) running = null;
+        if (running == null || !string.Equals(running.Pipe, config.Pipe, StringComparison.OrdinalIgnoreCase) || !Healthy(running, "sessiond").GetAwaiter().GetResult())
+        {
+            if (ReadOwner(config, "sessiond") != null)
+                throw new InvalidOperationException($"A manager is already starting or running sessiond for {config.DataDir}. Stop it before reconfiguring.");
             CheckDaemon(config);
-        var web = sameState && running!.Port == config.Port && Healthy(running, "server").GetAwaiter().GetResult()
+        }
+        var web = running != null && running.Port == config.Port && Healthy(running, "server").GetAwaiter().GetResult()
             ? ReadOwner(running, "server") : null;
         CheckPort(config, web?.Pid);
     }
@@ -181,7 +192,7 @@ internal static class RuntimeHost
         try
         {
             var daemon = component == "sessiond";
-            using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false };
+            using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(1) };
             Uri uri;
             if (daemon)
             {

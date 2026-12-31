@@ -80,7 +80,7 @@ internal static class Services
         try
         {
             VerifyLogon(account, sid, password, service: false);
-            using var lease = Lock();
+            using var lease = new ControlLease();
             using var manager = Manager(true);
             using var daemon = new Service(manager, "sessiond", All);
             using var server = new Service(manager, "server", All);
@@ -97,6 +97,8 @@ internal static class Services
                 WriteSettings(sid, bytes);
                 daemon.Install(manager, sid, account, password);
                 server.Install(manager, sid, account, password);
+                ClearPassword(password);
+                password = IntPtr.Zero;
                 daemon.StartAndWait();
                 server.StartAndWait();
             }
@@ -111,7 +113,7 @@ internal static class Services
                 throw;
             }
         }
-        finally { ClearPassword(password); }
+        finally { if (password != IntPtr.Zero) ClearPassword(password); }
         return 0;
     }
 
@@ -120,7 +122,7 @@ internal static class Services
         using var identity = WindowsIdentity.GetCurrent();
         bool remove = command == "remove";
         if (remove && !Elevated(identity)) throw new UnauthorizedAccessException("Use the machine uninstaller to remove services.");
-        using var lease = Lock();
+        using var lease = new ControlLease();
         using var manager = Manager(false);
         uint access = remove ? All : QueryConfig | QueryStatus;
         if (command is "start" or "stop" or "restart") access |= Start | Stop;
@@ -138,6 +140,7 @@ internal static class Services
         if (remove)
         {
             PrepareSettings(sid);
+            if (daemon.State != Stopped) Console.Error.WriteLine("Removing services interrupts active sessions and terminals.");
             server.StopAndWait();
             daemon.StopAndWait();
             server.Delete();
@@ -178,13 +181,23 @@ internal static class Services
     }
 
     // Serialize the synchronous SCM transaction across desktop sessions and the MSI custom action.
-    static Mutex Lock()
+    sealed class ControlLease : IDisposable
     {
-        var mutex = new Mutex(false, @"Global\PiWebWindows-ServiceControl");
-        try { if (mutex.WaitOne(0)) return mutex; }
-        catch (AbandonedMutexException) { return mutex; }
-        mutex.Dispose();
-        throw new InvalidOperationException("Another service command is running.");
+        readonly Mutex mutex = new(false, @"Global\PiWebWindows-ServiceControl");
+
+        internal ControlLease()
+        {
+            try { if (mutex.WaitOne(0)) return; }
+            catch (AbandonedMutexException) { return; }
+            mutex.Dispose();
+            throw new InvalidOperationException("Another service command is running.");
+        }
+
+        public void Dispose()
+        {
+            mutex.ReleaseMutex();
+            mutex.Dispose();
+        }
     }
 
     static Handle Manager(bool create)
@@ -225,7 +238,10 @@ internal static class Services
                 if (!QueryServiceConfig(service, buffer, 8192, out _)) throw Error($"Checking {name}");
                 var definition = Marshal.PtrToStructure<Definition>(buffer);
                 var account = Marshal.PtrToStringUni(definition.Account);
+                var dependency = Marshal.PtrToStringUni(definition.Dependencies) ?? "";
                 if (definition.Type != OwnProcess || definition.StartType != Automatic || string.IsNullOrEmpty(account) ||
+                    !string.Equals(dependency, component == "server" ? Daemon : "", StringComparison.OrdinalIgnoreCase) ||
+                    (dependency.Length != 0 && Marshal.ReadInt16(definition.Dependencies, (dependency.Length + 1) * 2) != 0) ||
                     !string.Equals(Marshal.PtrToStringUni(definition.Command), Command(component), StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"{name} does not match this installation. Use the original installer to remove it.");
                 if (account.StartsWith(@".\", StringComparison.Ordinal)) account = Environment.MachineName + account[1..];
@@ -298,7 +314,7 @@ internal static class Services
         internal void StopAndWait()
         {
             if (service == null) return;
-            if (State == Starting) WaitFor(Running, 125);
+            if (State == Starting) WaitFor(Running, 125, allowStopped: true);
             if (State == Stopped) return;
             if (State != Stopping && !ControlService(service, StopControl, out _))
             {
@@ -308,13 +324,13 @@ internal static class Services
             WaitFor(Stopped, 50);
         }
 
-        void WaitFor(uint expected, int seconds)
+        void WaitFor(uint expected, int seconds, bool allowStopped = false)
         {
             var timer = Stopwatch.StartNew();
             do
             {
                 var status = Status();
-                if (status.State == expected) return;
+                if (status.State == expected || (allowStopped && status.State == Stopped)) return;
                 if (expected == Running && status.State == Stopped)
                     throw new InvalidOperationException($"{name} failed to become ready (SCM {status.Error}). Check the Windows service logon and runtime logs.");
                 Thread.Sleep(300);
