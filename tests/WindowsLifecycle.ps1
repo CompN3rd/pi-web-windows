@@ -31,8 +31,12 @@ try {
     $credentials = [PSCredential]::new("$env:COMPUTERNAME\$account", $password)
     $p = Start-Process (Join-Path $PSHOME 'pwsh.exe') -Credential $credentials -LoadUserProfile `
         -WorkingDirectory $Fixture -ArgumentList "-NoProfile -NonInteractive -File `"$Fixture\UserLifecycle.ps1`" -Fixture `"$Fixture`"" -PassThru
-    if (!$p.WaitForExit(360000)) { $p.Kill($true); throw 'User lifecycle timed out' }
     $transcript = Join-Path $work.FullName 'user.log'
+    $deadline = [DateTime]::UtcNow.AddMinutes(6)
+    while (!$p.WaitForExit(15000)) {
+        if (Test-Path $transcript) { Get-Content $transcript -Tail 4 }
+        if ([DateTime]::UtcNow -gt $deadline) { $p.Kill($true); throw 'User lifecycle timed out' }
+    }
     if (Test-Path $transcript) { Get-Content $transcript -Tail 100 }
     if ($p.ExitCode) {
         Get-ChildItem $work.FullName -Filter '*.log' | Where-Object Name -ne 'user.log' | ForEach-Object {

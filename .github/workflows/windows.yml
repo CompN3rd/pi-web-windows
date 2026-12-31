@@ -36,7 +36,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-test-packages
-          path: packages/*/*
+          path: packages/
           retention-days: 2
           compression-level: 0
   manifest:

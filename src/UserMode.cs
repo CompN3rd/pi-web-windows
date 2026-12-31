@@ -56,8 +56,13 @@ internal static class UserMode
         File.Delete(ErrorFile);
         using var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "user-host")
         {
-            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Root
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Root,
+            // Never retain an installer's or PowerShell pipeline's standard handles.
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         }) ?? throw new InvalidOperationException("Could not start PI WEB supervisor.");
+        process.StandardInput.Close();
+        process.StandardOutput.Close();
+        process.StandardError.Close();
         try { await WaitReady(config, process); }
         catch { await Stop(); throw; }
     }

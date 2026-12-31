@@ -61,22 +61,33 @@ finally {
 }
 
 # Local candidate only: the proposed release URLs are not created by this build.
-$manifest = @"
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.singleton.1.9.0.schema.json
+# The singleton schema allows exactly one installer. Both scopes share a multi-file package.
+$dir = Join-Path $OutputDir 'winget'
+[void][IO.Directory]::CreateDirectory($dir)
+function Write-Manifest($Suffix, $Kind, $Fields) {
+    $manifest = @"
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.$Kind.1.9.0.schema.json
 PackageIdentifier: CompN3rd.PiWebWindows
 PackageVersion: '$Version'
+$Fields
+ManifestType: $Kind
+ManifestVersion: 1.9.0
+"@
+    Set-Content -LiteralPath (Join-Path $dir "CompN3rd.PiWebWindows$Suffix.yaml") -Value $manifest -Encoding utf8NoBOM
+}
+Write-Manifest '' version 'DefaultLocale: en-US'
+Write-Manifest '.locale.en-US' defaultLocale @'
 PackageLocale: en-US
 Publisher: CompN3rd
 PackageName: PI WEB Windows
 License: No license specified
 ShortDescription: Windows startup and process manager for PI WEB.
+'@
+Write-Manifest '.installer' installer @"
 InstallerType: wix
 UpgradeBehavior: install
 Commands:
   - pi-web-windows
 Installers:
 $($installerEntries -join "`n")
-ManifestType: singleton
-ManifestVersion: 1.9.0
 "@
-Set-Content -LiteralPath (Join-Path $OutputDir 'CompN3rd.PiWebWindows.yaml') -Value $manifest -Encoding utf8NoBOM
