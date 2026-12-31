@@ -1,10 +1,11 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $Source)
+param([Parameter(Mandatory)][string] $Source, [switch] $KeepFixture)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Run only on Windows in GitHub Actions.' }
 $Source = (Resolve-Path -LiteralPath $Source).Path
-$root = [IO.Directory]::CreateTempSubdirectory('PI WEB baseline ').FullName
+# Node resolves each ancestor of its entrypoint. A second account cannot traverse the runner's private profile.
+$root = (New-Item -ItemType Directory -Path (Join-Path $env:SystemDrive "PI WEB baseline $([guid]::NewGuid())")).FullName
 $prefix = Join-Path $root 'npm prefix'
 $package = Join-Path $prefix 'node_modules\@jmfederico\pi-web'
 $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
@@ -114,5 +115,6 @@ try {
         if ($probe.ExitCode) { throw 'Native terminal probe failed' }
     } finally { $probe.Dispose() }
 } finally {
-    Remove-Item -LiteralPath $root -Recurse -Force
+    if ($KeepFixture) { "PIWEB_FIXTURE=$root" >> $env:GITHUB_ENV }
+    else { Remove-Item -LiteralPath $root -Recurse -Force }
 }

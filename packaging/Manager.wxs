@@ -1,0 +1,97 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?if $(var.Scope) = user ?>
+    <?define PackageScope = "perUser" ?>
+    <?define OtherRoot = "HKLM" ?>
+    <?define Impersonate = "yes" ?>
+    <?define ComponentGuid = "0C843981-0146-4238-B921-4400C3937313" ?>
+  <?else?>
+    <?define PackageScope = "perMachine" ?>
+    <?define OtherRoot = "HKCU" ?>
+    <?define Impersonate = "no" ?>
+    <?define ComponentGuid = "9D54500B-E92B-4447-A073-D43DD038D059" ?>
+  <?endif?>
+  <?define MarkerKey = "Software\CompN3rd\PiWebWindows" ?>
+
+  <Package Name="PI WEB Windows" Manufacturer="CompN3rd" Version="$(var.Version)"
+           Scope="$(var.PackageScope)" InstallerVersion="500" Language="1033"
+           ProductCode="$(var.ProductCode)" UpgradeCode="$(var.UpgradeCode)">
+    <MediaTemplate EmbedCab="yes" />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of PI WEB Windows is installed." />
+    <Upgrade Id="$(var.UpgradeCode)">
+      <UpgradeVersion Minimum="$(var.Version)" Maximum="$(var.Version)" IncludeMaximum="yes"
+                      OnlyDetect="yes" Property="SAME_VERSION_INSTALLED" />
+    </Upgrade>
+    <Launch Condition="Installed OR NOT SAME_VERSION_INSTALLED"
+            Message="Another build of this version is already installed. Use the original MSI or a newer version." />
+    <!-- Let the manager decide whether the host can be replaced; never auto-close it. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <Property Id="OTHER_SCOPE_INSTALLED" Secure="yes">
+      <RegistrySearch Id="OtherScope" Root="$(var.OtherRoot)" Key="$(var.MarkerKey)"
+                      Name="InstallDir" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR NOT OTHER_SCOPE_INSTALLED"
+            Message="Uninstall the other scope of PI WEB Windows before switching scopes." />
+
+    <?if $(var.Scope) = user ?>
+      <Launch Condition="NOT ALLUSERS" Message="Use the machine MSI for an all-users install." />
+      <Launch Condition="NOT MsiRunningElevated OR (NOT Installed AND NOT WIX_UPGRADE_DETECTED)"
+              Message="Maintain or remove this user install from the original user's unelevated session." />
+      <StandardDirectory Id="LocalAppDataFolder">
+        <Directory Id="LocalProgramsDir" Name="Programs">
+          <Directory Id="ManagerInstallDir" Name="PI WEB Windows" />
+        </Directory>
+      </StandardDirectory>
+    <?else?>
+      <Launch Condition="ALLUSERS = &quot;1&quot;" Message="Use the user MSI for a per-user install." />
+      <!-- Keep all directory IDs private. Elevated actions must not resolve a public INSTALLDIR. -->
+      <StandardDirectory Id="ProgramFiles64Folder">
+        <Directory Id="ManagerInstallDir" Name="PI WEB Windows" />
+      </StandardDirectory>
+    <?endif?>
+
+    <Component Id="Manager" Guid="$(var.ComponentGuid)" Directory="ManagerInstallDir">
+      <?if $(var.Scope) = user ?>
+        <File Id="ManagerExe" Source="$(var.ManagerExe)" KeyPath="no" />
+        <RegistryValue Root="HKCU" Key="$(var.MarkerKey)" Name="InstallDir"
+                       Type="string" Value="[ManagerInstallDir]" KeyPath="yes" />
+        <RemoveFolder Id="RemoveManagerDir" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramsDir" Directory="LocalProgramsDir" On="uninstall" />
+        <Environment Id="UserPath" Name="PATH" Action="set" Part="last"
+                     Value="[ManagerInstallDir]" System="no" Permanent="no" />
+      <?else?>
+        <File Id="ManagerExe" Source="$(var.ManagerExe)" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="$(var.MarkerKey)" Name="InstallDir"
+                       Type="string" Value="[ManagerInstallDir]" />
+        <Environment Id="MachinePath" Name="PATH" Action="set" Part="last"
+                     Value="[ManagerInstallDir]" System="yes" Permanent="no" />
+      <?endif?>
+    </Component>
+    <Feature Id="ManagerFeature" Title="PI WEB Windows" AllowAdvertise="no" AllowAbsent="no">
+      <ComponentRef Id="Manager" />
+    </Feature>
+
+    <!-- Only the departing MSI knows that its installed EXE is still present. On a major
+         upgrade its failure aborts RemoveExistingProducts and rolls back the transaction. -->
+    <CustomAction Id="CheckUpgrade" FileRef="ManagerExe" ExeCommand="check-upgrade"
+                  Execute="deferred" Impersonate="$(var.Impersonate)" Return="check" />
+    <CustomAction Id="Cleanup" FileRef="ManagerExe" ExeCommand="uninstall --installer"
+                  Execute="deferred" Impersonate="$(var.Impersonate)" Return="check" />
+    <?if $(var.Scope) = user ?>
+      <CustomAction Id="Activate" FileRef="ManagerExe" ExeCommand="activate --installer"
+                    Execute="immediate" Impersonate="yes" Return="ignore" />
+    <?endif?>
+    <InstallExecuteSequence>
+      <Custom Action="CheckUpgrade" Before="Cleanup"
+              Condition="Installed AND UPGRADINGPRODUCTCODE AND REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="Cleanup" Before="RemoveRegistryValues"
+              Condition="Installed AND NOT UPGRADINGPRODUCTCODE AND REMOVE~=&quot;ALL&quot;" />
+      <?if $(var.Scope) = user ?>
+        <!-- Silent installs can still be interactive. The CLI must verify the actual token
+             and desktop session before doing any work, independently of MSI UI level. -->
+        <Custom Action="Activate" After="InstallFinalize"
+                Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT REMOVE AND NOT MsiRunningElevated" />
+      <?endif?>
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

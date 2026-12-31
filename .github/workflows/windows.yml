@@ -1,4 +1,4 @@
-name: Windows runtime baseline
+name: Windows integration
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -21,7 +21,19 @@ jobs:
           ./out/pi-web-windows.exe doctor
           if ($LASTEXITCODE -ne 2) { throw 'Expected elevated runner to be rejected' }
           exit 0
+      - name: Build both MSI scopes and upgrade fixtures
+        run: |
+          foreach ($n in 1, 2) {
+            ./packaging/Build.ps1 -PublishDir "$pwd/out" -OutputDir "$pwd/packages/v$n" -Version "0.1.$n"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-test-packages
+          path: packages/*/*.msi
+          retention-days: 2
+          compression-level: 0
   runtime:
+    needs: manager
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -32,18 +44,27 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: CompN3rd/pi-web
-          ref: 91f91100eda451871b1230a1ea44669476afe0bb
+          ref: 9b7d222f41941071fa2fff24259ff8d28991138a
           path: upstream
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: upstream/package-lock.json
       - name: Install locked upstream dependencies
         working-directory: upstream
         run: npm ci
       - name: Build preview package
         working-directory: upstream
         run: npm run build
-      - name: Install into an isolated prefix and test both launch paths
+      - name: Install preview and test both launch paths
         timeout-minutes: 10
-        run: ./tests/WindowsRuntime.ps1 -Source ./upstream
+        run: ./tests/WindowsRuntime.ps1 -Source ./upstream -KeepFixture
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-test-packages
+          path: packages
+      - name: Exercise Windows lifecycle under a disposable account
+        timeout-minutes: 10
+        run: ./tests/WindowsLifecycle.ps1 -Fixture $env:PIWEB_FIXTURE -Packages "$pwd/packages"
