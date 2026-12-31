@@ -7,7 +7,7 @@ $Source = (Resolve-Path -LiteralPath $Source).Path
 $root = [IO.Directory]::CreateTempSubdirectory('PI WEB baseline ').FullName
 $prefix = Join-Path $root 'npm prefix'
 $package = Join-Path $prefix 'node_modules\@jmfederico\pi-web'
-$node = (Get-Command node.exe -CommandType Application).Source
+$node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
 $gitBin = Join-Path $env:ProgramFiles 'Git\bin'
 
 function Install-Preview {
@@ -19,7 +19,7 @@ function Install-Preview {
         $lock = Get-Content -LiteralPath package-lock.json -Raw | ConvertFrom-Json -AsHashtable
         $pi = $lock.packages['node_modules/@earendil-works/pi-coding-agent'].version
         if (!$pi) { throw 'Missing locked Pi SDK version' }
-        npm.cmd install --global --prefix $prefix --allow-scripts=node-pty --no-audit --no-fund $archive "@earendil-works/pi-coding-agent@$pi"
+        npm.cmd install --global --prefix $prefix --allow-scripts=node-pty --no-audit --no-fund --prefer-offline --fetch-retries=1 $archive "@earendil-works/pi-coding-agent@$pi"
         if ($LASTEXITCODE) { throw 'Isolated preview install failed' }
     } finally { Pop-Location }
 }

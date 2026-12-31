@@ -22,7 +22,7 @@ try {
     }
     $env:Path = "$GitBin;$oldPath"
     $env:SHELL = Join-Path $GitBin 'bash.exe'
-    $launcher = Get-Command "pi-web-$Component.cmd" -CommandType Application -ErrorAction SilentlyContinue
+    $launcher = Get-Command "pi-web-$Component.cmd" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (!$launcher) { throw 'Install @jmfederico/pi-web and add the global npm prefix to PATH.' }
     if ($ShutdownOnStdin) { & $launcher.Source --shutdown-on-stdin }
     else { & $launcher.Source }
