@@ -10,9 +10,10 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $identity.Name -notlike '*\PiWebCI-*' -or
 }
 $logDir = Join-Path $Fixture 'work'
 Start-Transcript -Path (Join-Path $logDir 'user.log') | Out-Null
-$env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
-$env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
-$env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
+# CreateProcessWithLogonW can inherit the runner's environment even with LoadUserProfile.
+$env:USERPROFILE = Get-ItemPropertyValue "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$($identity.User.Value)" ProfileImagePath
+$env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+$env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
 $env:HOME = $env:USERPROFILE
 $env:TEMP = $env:TMP = $logDir
 $env:PI_CODING_AGENT_DIR = Join-Path $logDir 'pi agent'
@@ -48,7 +49,10 @@ function Daemon {
 try {
     Write-Host "Standard user $($identity.Name), session $([Diagnostics.Process]::GetCurrentProcess().SessionId)"
     Msi i v1
-    if (!(Test-Path $exe) -or (Test-Path $config)) { throw 'Expected pending user install without prerequisites' }
+    $installed = Get-ItemPropertyValue 'HKCU:\Software\CompN3rd\PiWebWindows' InstallDir
+    Write-Host "User package path: $installed; expected executable: $exe"
+    if (!(Test-Path $exe)) { throw 'User MSI did not install into the expected profile' }
+    if (Test-Path $config) { throw 'Expected pending user install without prerequisites' }
     & $exe status
     if ($LASTEXITCODE -ne 1) { throw 'Unconfigured install should not report ready' }
     $env:PATH = "$Fixture\npm prefix;$env:PATH"

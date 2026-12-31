@@ -36,7 +36,7 @@ try {
     if (Test-Path $transcript) { Get-Content $transcript -Tail 100 }
     if ($p.ExitCode) {
         Get-ChildItem $work.FullName -Filter '*.log' | Where-Object Name -ne 'user.log' | ForEach-Object {
-            Select-String -Path $_.FullName -Pattern 'DisableMSI|policy prohibits|Return value 3|Error [0-9]+|CustomAction .*returned' -Context 2,1 | Select-Object -Last 12
+            Select-String -Path $_.FullName -Pattern 'DisableMSI|policy prohibits|Return value 3|ManagerInstallDir =|CustomAction .*returned|: Activate\.|LocalAppDataFolder =' | Select-Object -Last 12 | ForEach-Object { Write-Host $_.Line }
         }
         Get-ChildItem (Join-Path $work.FullName 'user data\windows-manager') -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_ -Tail 10 }
         throw "User lifecycle failed ($($p.ExitCode))"
