@@ -1,0 +1,49 @@
+name: Windows runtime baseline
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  manager:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet publish src/PiWebWindows.csproj -c Release -o out
+      - name: Reject elevated diagnostics before executing user tools
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          ./out/pi-web-windows.exe doctor
+          if ($LASTEXITCODE -ne 2) { throw 'Expected elevated runner to be rejected' }
+          exit 0
+  runtime:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # Preview only: replace this source build with the first verified npm release.
+      - uses: actions/checkout@v5
+        with:
+          repository: CompN3rd/pi-web
+          ref: 91f91100eda451871b1230a1ea44669476afe0bb
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install locked upstream dependencies
+        working-directory: upstream
+        run: npm ci
+      - name: Build preview package
+        working-directory: upstream
+        run: npm run build
+      - name: Install into an isolated prefix and test both launch paths
+        timeout-minutes: 10
+        run: ./tests/WindowsRuntime.ps1 -Source ./upstream

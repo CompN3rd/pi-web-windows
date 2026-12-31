@@ -5,7 +5,10 @@ param(
     [ValidateSet('sessiond', 'server')]
     [string] $Component,
 
-    [string] $GitBin = (Join-Path $env:ProgramFiles 'Git\bin')
+    [string] $GitBin = (Join-Path $env:ProgramFiles 'Git\bin'),
+
+    # For supervision with a redirected stdin pipe; interactive use keeps Ctrl+C.
+    [switch] $ShutdownOnStdin
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,7 +24,8 @@ try {
     $env:SHELL = Join-Path $GitBin 'bash.exe'
     $launcher = Get-Command "pi-web-$Component.cmd" -CommandType Application -ErrorAction SilentlyContinue
     if (!$launcher) { throw 'Install @jmfederico/pi-web and add the global npm prefix to PATH.' }
-    & $launcher.Source
+    if ($ShutdownOnStdin) { & $launcher.Source --shutdown-on-stdin }
+    else { & $launcher.Source }
     if ($LASTEXITCODE -ne 0) { throw "PI WEB $Component exited with code $LASTEXITCODE." }
 } finally {
     $env:Path = $oldPath
