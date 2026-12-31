@@ -2,6 +2,12 @@
 
 **Approved v1 design, not shipped.** Keep [the foreground example](README.md) usable without installing a manager. Build one Windows manager, `pi-web-windows`, and distribute it through GitHub Releases and WinGet. No additional npm package.
 
+## Preview status
+
+[Windows CI on `448590a`](https://github.com/CompN3rd/pi-web-windows/actions/runs/52998046294) passed against upstream `9b7d222f41941071fa2fff24259ff8d28991138a`. The checks cover both MSI scopes with a disposable standard user, pending and automatic activation, port conflicts, interactive task registration, ownership and readiness, crash recovery, web-only restart, upgrade refusal while running, stopped upgrade, repair, removal and manifest schema/hash validation. CI exercises the elevated registration helper with a disposable credential over stdin, not an interactive UAC prompt.
+
+**Not release proof:** the hosted runner does not log off or reboot. The GitHub Actions test artifacts are unsigned. No published PI WEB version has been verified, no WinGet package has been submitted, and the CLI has not been validated through an actual WinGet upgrade. See [release checklist](packaging/RELEASE.md).
+
 ## What gets installed
 
 [Upstream PR #634](https://github.com/jmfederico/pi-web/pull/634) is the runtime boundary: upstream owns PI WEB, its entrypoints, named pipes and graceful shutdown. This repository owns Windows startup, process supervision, diagnostics and packaging. Use the existing `@jmfederico/pi-web` release and Pi configuration under the account that will run them. Do not fork the runtime, invoke Unix service commands or run npm as administrator.
@@ -65,7 +71,7 @@ Prototype servicing early: an upgrade must preserve mode, identity and settings 
 
 ## Delivery gates
 
-1. **Runtime baseline.** In GitHub Actions on Windows, smoke-test the foreground example and real npm entrypoints, pipe readiness, terminal creation and graceful stop. Use an upstream PR artifact for preview if needed; record the first verified released version before shipping. Publish this repository before relying on public release URLs.
+1. **Runtime baseline.** In GitHub Actions on Windows, smoke-test the foreground example and real npm entrypoints, pipe readiness, terminal creation and graceful stop. Use the pinned upstream PR build for preview; record the first verified released version before shipping.
 2. **User preview.** Deliver `doctor`, `activate`, `repair`, shared supervision, lifecycle commands and logon registration. Test clean machines without prerequisites, elevated or noninteractive contexts, retry after remediation and version-manager path changes. Verify one-command silent setup in the interactive user's context without elevation, rollback on startup failure, repeated install, custom paths with spaces, crash recovery, conflicting state, logoff/sign-in and uninstall. Prototype both installer scopes and locked-file upgrades here, before committing to MSI design.
 3. **Boot-service preview.** Add protected registration and SCM hosting. Verify both services and their children have the intended SID and nonadministrative privileges before login after reboot. Test rejected administrator accounts, denied elevation, wrong password, partial failure, permissions, independent recovery, web-only restart with a live session, mode switching and data retention.
 4. **WinGet release.** Test user install → automatic activation and machine install → pending → explicit service configuration. For both, verify readiness, upgrade, rollback and removal. Also test silent installation without prerequisites and recovery without reinstalling. Verify no orphan processes or registrations, including silent failure paths. Publish GitHub release assets, validate hashes and manifests against those assets, then submit to the community repository. Repeat manifest updates per manager release.
