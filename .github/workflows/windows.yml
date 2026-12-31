@@ -1,5 +1,13 @@
 name: Windows integration
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      upstream_version:
+        description: 'Exact published PI WEB version to verify instead of the PR preview (e.g. 1.202701.1)'
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -60,11 +68,13 @@ jobs:
     needs: manager
     runs-on: windows-latest
     timeout-minutes: 25
+    env:
+      RELEASE_VERSION: ${{ inputs.upstream_version }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      # Preview only: replace this source build with the first verified npm release.
+      # The preview also pins a compatible Pi SDK for release verification.
       - uses: actions/checkout@v5
         with:
           repository: CompN3rd/pi-web
@@ -78,23 +88,24 @@ jobs:
           cache-dependency-path: upstream/package-lock.json
       - name: Restore isolated npm preview for this upstream revision
         id: preview
+        if: env.RELEASE_VERSION == ''
         uses: actions/cache/restore@v4
         with:
           path: 'C:\PI WEB fixture\npm prefix'
           key: windows-preview-v1-${{ hashFiles('upstream/package-lock.json', 'upstream/src/**', 'upstream/scripts/**') }}
       - name: Install locked upstream dependencies
-        if: steps.preview.outputs.cache-hit != 'true'
+        if: env.RELEASE_VERSION == '' && steps.preview.outputs.cache-hit != 'true'
         working-directory: upstream
         run: npm ci
       - name: Build preview package
-        if: steps.preview.outputs.cache-hit != 'true'
+        if: env.RELEASE_VERSION == '' && steps.preview.outputs.cache-hit != 'true'
         working-directory: upstream
         run: npm run build
-      - name: Install preview and test both launch paths
+      - name: Install upstream and test both launch paths
         timeout-minutes: 10
-        run: ./tests/WindowsRuntime.ps1 -Source ./upstream -KeepFixture -Cached:('${{ steps.preview.outputs.cache-hit }}' -eq 'true')
+        run: ./tests/WindowsRuntime.ps1 -Source ./upstream -ReleaseVersion $env:RELEASE_VERSION -KeepFixture -Cached:('${{ steps.preview.outputs.cache-hit }}' -eq 'true')
       - name: Cache the verified preview before exercising the installer
-        if: steps.preview.outputs.cache-hit != 'true'
+        if: env.RELEASE_VERSION == '' && steps.preview.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: 'C:\PI WEB fixture\npm prefix'

@@ -34,6 +34,14 @@ function Register([Security.SecureString]$Credential) {
         $p.ExitCode
     } finally { $p.Dispose() }
 }
+function OwnerCommand([string]$Command) {
+    $name = ([Security.Principal.SecurityIdentifier]::new($Sid)).Translate([Security.Principal.NTAccount]).Value
+    $owner = [PSCredential]::new($name, $Password)
+    $p = Start-Process $cli -ArgumentList $Command -Credential $owner -LoadUserProfile -WorkingDirectory $env:SystemRoot -PassThru
+    if (!$p.WaitForExit(90000) -or $p.ExitCode) { throw "Owner command failed: $Command ($($p.ExitCode))" }
+    Write-Host "Service owner command passed: $Command"
+}
+function ServicePid($name) { (Get-CimInstance Win32_Service -Filter "Name='$name'").ProcessId }
 function Check-Identity {
     foreach ($name in $names) {
         $service = Get-CimInstance Win32_Service -Filter "Name='$name'"
@@ -57,13 +65,27 @@ if ((Register $Password) -ne 0) {
     throw 'Service configuration failed'
 }
 Check-Identity
+OwnerCommand status
+$originalDaemon = ServicePid PiWebSessiond
+OwnerCommand 'restart --web-only'
+if ((ServicePid PiWebSessiond) -ne $originalDaemon) { throw 'Web restart interrupted the service daemon' }
+# Crash only the verified Node child of this test's server. Its SCM host must request recovery.
+$originalWeb = ServicePid PiWebServer
+$child = Get-CimInstance Win32_Process -Filter "ParentProcessId=$originalWeb and Name='node.exe'"
+if (!$child -or (Invoke-CimMethod -InputObject $child -MethodName GetOwnerSid).Sid -ne $Sid) { throw 'Not the test web child' }
+Stop-Process -Id $child.ProcessId -Force
+$limit = [DateTime]::UtcNow.AddSeconds(60)
+do {
+    Start-Sleep -Seconds 2
+    if ([DateTime]::UtcNow -gt $limit) { throw 'Timed out waiting for SCM recovery' }
+} until ((ServicePid PiWebServer) -ne $originalWeb -and (Get-Service PiWebServer).Status -eq 'Running')
+if ((ServicePid PiWebSessiond) -ne $originalDaemon) { throw 'Web crash interrupted the daemon' }
+OwnerCommand status
 MachineMsi i v2 1603
 Check-Identity
-Stop-Service PiWebServer
-Stop-Service PiWebSessiond
+OwnerCommand stop
 MachineMsi i v2
-Start-Service PiWebSessiond
-Start-Service PiWebServer
+OwnerCommand start
 Check-Identity
 MachineMsi x v2
 Assert-Removed

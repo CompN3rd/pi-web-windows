@@ -58,9 +58,16 @@ try {
     $env:PATH = "$Fixture\npm prefix;$env:PATH"
     New-Item -ItemType Directory -Force $env:PI_CODING_AGENT_DIR | Out-Null
     Manager doctor
+    $occupied = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, [int]$env:PI_WEB_PORT)
+    $occupied.Start()
+    try {
+        & $exe activate
+        if ($LASTEXITCODE -ne 1 -or (Test-Path $config)) { throw 'Activation must reject a port conflict without leaving settings' }
+    } finally { $occupied.Stop() }
     Manager activate
     Manager status
     $daemon = Daemon
+    Manager doctor
     Manager activate
     Manager restart --web-only
     if ((Daemon) -ne $daemon) { throw 'Web restart or repeated activation replaced the daemon' }

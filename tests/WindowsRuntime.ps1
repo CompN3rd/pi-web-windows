@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $Source, [switch] $KeepFixture, [switch] $Cached)
+param([Parameter(Mandatory)][string] $Source, [switch] $KeepFixture, [switch] $Cached, [string] $ReleaseVersion)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Run only on Windows in GitHub Actions.' }
 $Source = (Resolve-Path -LiteralPath $Source).Path
@@ -15,9 +15,15 @@ $gitBin = Join-Path $env:ProgramFiles 'Git\bin'
 function Install-Preview {
     Push-Location -LiteralPath $Source
     try {
-        npm.cmd pack --ignore-scripts --silent --pack-destination $root
-        if ($LASTEXITCODE) { throw 'npm pack failed' }
-        $archive = (Get-ChildItem -LiteralPath $root -Filter '*.tgz').FullName
+        if ($ReleaseVersion) {
+            if ($ReleaseVersion -notmatch '\A\d+\.\d+\.\d+\z') { throw 'Specify an exact stable release version' }
+            $archive = "@jmfederico/pi-web@$ReleaseVersion"
+            Write-Host "Verifying registry release $archive"
+        } else {
+            npm.cmd pack --ignore-scripts --silent --pack-destination $root
+            if ($LASTEXITCODE) { throw 'npm pack failed' }
+            $archive = (Get-ChildItem -LiteralPath $root -Filter '*.tgz').FullName
+        }
         $lock = Get-Content -LiteralPath package-lock.json -Raw | ConvertFrom-Json -AsHashtable
         $pi = $lock.packages['node_modules/@earendil-works/pi-coding-agent'].version
         if (!$pi) { throw 'Missing locked Pi SDK version' }
